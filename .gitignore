@@ -32,7 +32,6 @@ pkg/meta/testdata
 *.dump
 *.out
 *.log
-test*.sh
 test*.db*
 test*.py
 test*.bak
