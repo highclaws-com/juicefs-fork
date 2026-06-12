@@ -308,6 +308,10 @@ func getVfsConf(c *cli.Context, metaConf *meta.Config, format *meta.Format, chun
 	}
 
 	skip_check := os.Getenv("SKIP_BACKUP_META_CHECK") == "true"
+	if chunkConf.NoUpload && cfg.BackupMeta > 0 {
+		logger.Warnf("Metadata backup is disabled in no-upload mode")
+		cfg.BackupMeta = 0
+	}
 	if !skip_check && cfg.BackupMeta > 0 && cfg.BackupMeta < time.Minute*5 {
 		logger.Fatalf("backup-meta should not be less than 5 minutes: %s", cfg.BackupMeta)
 	}
@@ -385,6 +389,7 @@ func getChunkConf(c *cli.Context, format *meta.Format) *chunk.Config {
 		MaxStageWrite:          c.Int("max-stage-write"),
 		MaxRetries:             c.Int("io-retries"),
 		Writeback:              c.Bool("writeback"),
+		NoUpload:               c.Bool("no-upload"),
 		WritebackThresholdSize: int(utils.ParseBytes(c, "writeback-threshold-size", 'B')),
 		Prefetch:               c.Int("prefetch"),
 		BufferSize:             utils.ParseBytes(c, "buffer-size", 'M'),
@@ -629,6 +634,9 @@ func mount(c *cli.Context) error {
 		if blob != nil {
 			// test storage at startup to fail fast instead of throwing EIO in the middle of user's workload
 			if c.Bool("check-storage") {
+				if chunkConf.NoUpload {
+					return fmt.Errorf("check-storage is not allowed in no-upload mode")
+				}
 				start := time.Now()
 				if err = test(context.Background(), blob); err != nil {
 					logger.Errorf("Object storage test failed: %s", err)

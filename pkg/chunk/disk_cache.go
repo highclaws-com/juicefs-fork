@@ -1144,6 +1144,9 @@ func newCacheManager(config *Config, reg prometheus.Registerer, uploader func(ke
 		}
 	}
 	if len(dirs) == 0 {
+		if config.NoUpload {
+			logger.Fatalf("no-upload mode requires at least one available cache dir")
+		}
 		config.CacheSize = 100 << 20
 		logger.Warnf("No cache dir existed, use memory cache instead, cache size: 100 MiB")
 		return newMemStore(config, metrics)

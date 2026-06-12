@@ -334,6 +334,9 @@ func (store *cachedStore) put(ctx context.Context, key string, p *Page) error {
 }
 
 func (store *cachedStore) delete(key string) error {
+	if store.conf.NoUpload {
+		return nil
+	}
 	st := time.Now()
 	var reqID string
 	err := utils.WithTimeout(context.TODO(), func(ctx context.Context) error {
@@ -421,7 +424,7 @@ func (s *wSlice) upload(indx int) {
 			panic(fmt.Sprintf("block length does not match: %v != %v", off, blen))
 		}
 		ctx := context.WithValue(context.Background(), object.TierKey{}, s.tierID)
-		if s.writeback && blen < s.store.conf.WritebackThresholdSize {
+		if (s.writeback || s.store.conf.NoUpload) && blen < s.store.conf.WritebackThresholdSize {
 			stagingPath := "unknown"
 			stageFailed := false
 			block.Acquire()
@@ -435,12 +438,21 @@ func (s *wSlice) upload(indx int) {
 			}, s.store.conf.PutTimeout)
 			if err != nil {
 				stageFailed = true
+				if s.store.conf.NoUpload {
+					block.Release()
+					s.errors <- err
+					return
+				}
 				if !errors.Is(err, errStageConcurrency) {
 					s.store.stageBlockErrors.Add(1)
 					logger.Warnf("write %s to disk: %s, upload it directly", key, err)
 				}
 			} else {
 				s.errors <- nil
+				if s.store.conf.NoUpload {
+					block.Release()
+					return
+				}
 				if s.store.conf.UploadDelay == 0 && s.store.canUpload() {
 					select {
 					case s.store.currentUpload <- struct{}{}:
@@ -545,6 +557,7 @@ type Config struct {
 	UploadLimit            int64 // bytes per second
 	DownloadLimit          int64 // bytes per second
 	Writeback              bool
+	NoUpload               bool
 	WritebackThresholdSize int
 	UploadDelay            time.Duration
 	UploadHours            string
@@ -560,7 +573,16 @@ type Config struct {
 }
 
 func (c *Config) SelfCheck(uuid string) {
+	if c.NoUpload {
+		logger.Warnf("no-upload mode is enabled; newly written blocks will stay in local staging cache")
+		c.Writeback = true
+		c.MaxStageWrite = 0
+		c.WritebackThresholdSize = c.BlockSize + 1
+	}
 	if !c.CacheEnabled() {
+		if c.NoUpload {
+			logger.Fatalf("no-upload mode requires disk cache; cache-size must be greater than 0")
+		}
 		if c.Writeback || c.Prefetch > 0 {
 			logger.Warnf("cache-size is 0, writeback and prefetch will be disabled")
 			c.Writeback = false
@@ -598,6 +620,9 @@ func (c *Config) SelfCheck(uuid string) {
 		}
 	} else if c.Writeback {
 		logger.Warnf("writeback is not supported in memory cache mode")
+		if c.NoUpload {
+			logger.Fatalf("no-upload mode requires disk cache; cache-dir must not be memory")
+		}
 		c.Writeback = false
 	}
 	if c.Writeback {
@@ -856,24 +881,31 @@ func NewCachedStore(storage object.ObjectStorage, config Config, reg prometheus.
 		store.downLimit = ratelimit.NewBucketWithRate(float64(config.DownloadLimit)*0.85, config.DownloadLimit/10)
 	}
 	store.initMetrics()
-	if store.conf.Writeback {
+	if store.conf.Writeback && !store.conf.NoUpload {
 		store.startHour, store.endHour, _ = config.parseHours()
 		if store.startHour != store.endHour {
 			logger.Infof("background upload at %d:00 ~ %d:00", store.startHour, store.endHour)
 		}
 	}
-	store.bcache = newCacheManager(&config, reg, func(key, fpath string, force bool) bool {
-		if fi, err := os.Stat(fpath); err == nil {
-			return store.addDelayedStaging(key, fpath, fi.ModTime(), force)
-		} else {
-			logger.Warnf("Stat staging block %s: %s", fpath, err)
-			return false
+	var uploader func(key, fpath string, force bool) bool
+	if !config.NoUpload {
+		uploader = func(key, fpath string, force bool) bool {
+			if fi, err := os.Stat(fpath); err == nil {
+				return store.addDelayedStaging(key, fpath, fi.ModTime(), force)
+			} else {
+				logger.Warnf("Stat staging block %s: %s", fpath, err)
+				return false
+			}
 		}
-	})
+	}
+	store.bcache = newCacheManager(&config, reg, uploader)
 
 	go func() {
 		for {
 			if store.bcache.isEmpty() {
+				if store.conf.NoUpload {
+					logger.Fatalf("no-upload mode requires at least one available cache dir")
+				}
 				logger.Warn("cache store is empty, use memory cache")
 				config.CacheSize = 100 << 20
 				config.CacheDir = "memory"
@@ -904,7 +936,7 @@ func NewCachedStore(storage object.ObjectStorage, config Config, reg prometheus.
 		}
 	})
 
-	if store.conf.Writeback {
+	if store.conf.Writeback && !store.conf.NoUpload {
 		for i := 0; i < store.conf.MaxUpload; i++ {
 			go store.uploader()
 		}

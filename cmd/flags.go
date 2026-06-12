@@ -212,6 +212,10 @@ func dataCacheFlags() []cli.Flag {
 			Name:  "writeback",
 			Usage: "upload blocks in background",
 		},
+		&cli.BoolFlag{
+			Name:  "no-upload",
+			Usage: "keep newly written blocks in local staging cache without uploading them to object storage",
+		},
 		&cli.StringFlag{
 			Name:  "writeback-threshold-size",
 			Value: "0",
