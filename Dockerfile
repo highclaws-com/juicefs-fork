@@ -1,11 +1,11 @@
-FROM golang:1.25-bookworm AS builder
+FROM golang:1.25.14-trixie AS builder
 
 WORKDIR /src
 COPY . .
 
 RUN go build -ldflags="-s -w" -o /out/juicefs .
 
-FROM debian:12-slim
+FROM debian:trixie-20261020-slim
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates fuse3 redis-tools wget && \
