@@ -578,6 +578,8 @@ func (c *Config) SelfCheck(uuid string) {
 		c.Writeback = true
 		c.MaxStageWrite = 0
 		c.WritebackThresholdSize = c.BlockSize + 1
+		c.CacheEviction = EvictionNone
+		c.CacheExpire = 0
 	}
 	if !c.CacheEnabled() {
 		if c.NoUpload {
