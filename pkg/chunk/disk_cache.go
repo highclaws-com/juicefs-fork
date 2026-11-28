@@ -792,6 +792,7 @@ func (cache *cacheStore) stage(key string, data []byte, tierID uint8) (string, e
 				cache.add(key, -int32(len(data)), uint32(time.Now().Add(-cache.stagedBlockCooldown).Unix()))
 			} else {
 				logger.Warnf("link %s to %s failed: %s", stagingPath, path, err)
+				_ = cache.removeStage(key)
 			}
 		}
 	}
